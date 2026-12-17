@@ -1,6 +1,8 @@
 # OrbitEscrow — AI-agent ↔ human micro-task escrow on Stellar 🛰️
 
 > Stellar Hacks: Full Orbit entry (DoraHacks, Dec 2026). Solo build.
+>
+> **Live demo (testnet): https://segoku916.github.io/orbit-escrow/**
 
 **AI agents can now hire humans — but they can't be trusted to pay, and humans
 can't be trusted to deliver.** OrbitEscrow is a Soroban smart contract that
