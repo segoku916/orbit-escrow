@@ -1,0 +1,20 @@
+{
+  "name": "orbit-escrow",
+  "version": "1.0.0",
+  "description": "AI-agent \u2194 human micro-task escrow on Stellar",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "example": "examples"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.5.0"
+  },
+  "type": "module"
+}
