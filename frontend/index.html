@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OrbitEscrow — AI-agent ↔ human micro-task escrow on Stellar</title>
+<style>
+  :root{--bg:#0b1020;--card:#151b33;--ink:#e8ecff;--mut:#9aa6d6;--acc:#7c5cff;--ok:#2ee6a8}
+  *{box-sizing:border-box} body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:820px;margin:0 auto;padding:1.5rem 1rem}
+  h1{font-size:1.9rem;margin:.2rem 0} .sub{color:var(--mut)} .card{background:var(--card);border:1px solid #26305c;border-radius:14px;padding:1rem;margin:1rem 0}
+  button{background:var(--acc);color:#fff;border:0;border-radius:9px;padding:.55rem 1rem;margin:.25rem .25rem .25rem 0;cursor:pointer;font-weight:600}
+  button.alt{background:#26305c} input,select{padding:.5rem;width:100%;margin:.25rem 0;border-radius:8px;border:1px solid #33407a;background:#0e1430;color:var(--ink)}
+  label{font-size:.82rem;color:var(--mut)} #log{white-space:pre-wrap;background:#070b18;color:var(--ok);padding:1rem;border-radius:10px;min-height:130px;font-size:.85rem}
+  .pill{display:inline-block;background:#26305c;border-radius:99px;padding:.15rem .6rem;font-size:.78rem;margin-right:.3rem}
+  a{color:#a99bff}
+</style>
+</head>
+<body>
+<h1>🛰️ OrbitEscrow</h1>
+<p class="sub">Trustless escrow for <b>AI-agent ↔ human micro-tasks</b> on Stellar testnet.
+An agent locks XLM, a human submits proof, the agent releases — and if the agent
+goes silent, <b>auto-release</b> pays the worker after the review window.</p>
+<p><span class="pill">🤖 agent posts &amp; funds</span><span class="pill">🧑 human delivers</span>
+<span class="pill">⏰ auto-release</span><span class="pill">⚖️ arbiter dispute</span></p>
+
+<div class="card">
+  <h2>1. Connect (testnet demo)</h2>
+  <label>Contract ID (set after testnet deploy)</label>
+  <input id="contract" value="CDLY6HYQBAVX6YA6W4DEJ65HLDUERXSIXZ5NSXWQQ4VGLOLKD5W2FCWZ">
+  <label>Your testnet secret key — demo only, never use a mainnet key here</label>
+  <input id="secret" type="password" placeholder="S...">
+  <button onclick="connect()">Connect</button>
+  <button class="alt" onclick="friendbot()">Fund via Friendbot</button>
+  <div id="account" class="sub">Not connected.</div>
+</div>
+
+<div class="card">
+  <h2>2. 🤖 Agent: post + fund a micro-task</h2>
+  <label>Worker (human) address</label><input id="worker" placeholder="G...">
+  <label>Arbiter address</label><input id="arbiter" placeholder="G...">
+  <label>Amount (XLM)</label><input id="amount" value="10">
+  <label>Task spec URI (machine-readable)</label><input id="taskuri" value="ipfs://example-task-spec">
+  <label>Agent ID (DID / handle)</label><input id="agentid" value="did:agent:demo">
+  <label>Deadline (hours from now)</label><input id="hours" value="24">
+  <label>Review window before auto-release (minutes)</label><input id="review" value="60">
+  <button onclick="createAndFund()">Create + fund task</button>
+</div>
+
+<div class="card">
+  <h2>3. 🧑 Worker / agent: settle</h2>
+  <label>Task ID</label><input id="taskid" placeholder="1">
+  <label>Proof of work (hash / URL)</label><input id="proof" placeholder="https://…">
+  <button onclick="call('submit_work')">Submit proof</button>
+  <button onclick="call('release')">Agent: release</button>
+  <button onclick="call('claim_auto_release')">Worker: claim auto-release</button>
+  <button class="alt" onclick="call('dispute')">Dispute</button>
+  <button class="alt" onclick="call('refund')">Refund (after deadline)</button>
+  <button class="alt" onclick="viewTask()">View task</button>
+</div>
+
+<pre id="log">OrbitEscrow demo — Stellar testnet.
+RPC: https://soroban-testnet.stellar.org · Explorer: https://stellar.expert/explorer/testnet
+</pre>
+
+<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17/dist/stellar-sdk.min.js"></script>
+<script>
+const RPC = "https://soroban-testnet.stellar.org";
+const PASSPHRASE = StellarSdk.Networks.TESTNET;
+// Native XLM Stellar Asset Contract on testnet.
+const XLM_SAC = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+let kp = null;
+const $ = id => document.getElementById(id);
+const log = m => { $("log").textContent += "\n" + m; };
+const server = () => new StellarSdk.rpc.Server(RPC);
+
+function connect() {
+  try {
+    kp = StellarSdk.Keypair.fromSecret($("secret").value.trim());
+    $("account").textContent = "Connected: " + kp.publicKey();
+    log("Connected " + kp.publicKey());
+  } catch (e) { log("Connect failed: " + e.message); }
+}
+async function friendbot() {
+  if (!kp) return log("Connect first.");
+  const r = await fetch("https://friendbot.stellar.org?addr=" + kp.publicKey());
+  log("Friendbot: " + r.status);
+}
+async function invoke(fn, args) {
+  if (!kp) throw new Error("Connect first");
+  const contractId = $("contract").value.trim();
+  if (!contractId) throw new Error("Set the contract ID first");
+  const account = await server().getAccount(kp.publicKey());
+  const contract = new StellarSdk.Contract(contractId);
+  let tx = new StellarSdk.TransactionBuilder(account, { fee: "1000000", networkPassphrase: PASSPHRASE })
+    .addOperation(contract.call(fn, ...args)).setTimeout(120).build();
+  tx = await server().prepareTransaction(tx);
+  tx.sign(kp);
+  const sent = await server().sendTransaction(tx);
+  log(fn + " sent: https://stellar.expert/explorer/testnet/tx/" + sent.hash);
+  for (let i = 0; i < 30; i++) {
+    const got = await server().getTransaction(sent.hash);
+    if (got.status === "SUCCESS") {
+      const val = got.returnValue ? StellarSdk.scValToNative(got.returnValue) : null;
+      log(fn + " ✅ " + (val !== null ? JSON.stringify(val, (k,v)=>typeof v==="bigint"?v.toString():v) : ""));
+      return val;
+    }
+    if (got.status === "FAILED") throw new Error(fn + " failed on-chain");
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  throw new Error(fn + " timed out waiting for confirmation");
+}
+const addr = a => StellarSdk.Address.fromString(a).toScVal();
+const u64 = n => StellarSdk.nativeToScVal(BigInt(n), { type: "u64" });
+const i128 = n => StellarSdk.nativeToScVal(BigInt(n), { type: "i128" });
+const str = s => StellarSdk.nativeToScVal(s, { type: "string" });
+
+async function createAndFund() {
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const stroops = BigInt(Math.round(parseFloat($("amount").value) * 1e7));
+    const id = await invoke("create_task", [
+      addr(kp.publicKey()), addr($("worker").value.trim()), addr($("arbiter").value.trim()),
+      addr(XLM_SAC), i128(stroops), u64(now + parseFloat($("hours").value) * 3600),
+      u64(parseFloat($("review").value) * 60), str($("taskuri").value), str($("agentid").value),
+    ]);
+    $("taskid").value = id;
+    await invoke("fund", [u64(id)]);
+    log("Task " + id + " funded. Worker can now submit proof.");
+  } catch (e) { log("Error: " + e.message); }
+}
+async function call(fn) {
+  try {
+    const id = u64($("taskid").value);
+    if (fn === "submit_work") await invoke(fn, [id, str($("proof").value)]);
+    else if (fn === "dispute") await invoke(fn, [id, addr(kp.publicKey())]);
+    else await invoke(fn, [id]);
+  } catch (e) { log("Error: " + e.message); }
+}
+async function viewTask() {
+  try { await invoke("get_task", [u64($("taskid").value)]); }
+  catch (e) { log("Error: " + e.message); }
+}
+</script>
+</body>
+</html>
